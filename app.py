@@ -62,11 +62,22 @@ html, body, [class*="css"] {
 }
 
 /* ─── Hide default Streamlit elements ─── */
-#MainMenu, footer, header { visibility: hidden; }
+#MainMenu, footer { visibility: hidden; }
 .stDeployButton { display: none; }
 
-/* ─── Garder le bouton toggle de la sidebar visible ─── */
-[data-testid="collapsedControl"] { visibility: visible; }
+/* Rendre le header transparent (pas visibility:hidden qui bloque les clics) */
+header[data-testid="stHeader"] {
+    background: transparent !important;
+    box-shadow: none !important;
+}
+/* Cacher la barre d'outils interne tout en laissant le toggle de sidebar cliquable */
+header[data-testid="stHeader"] > div:not([data-testid="collapsedControl"]) {
+    display: none !important;
+}
+[data-testid="collapsedControl"] {
+    visibility: visible !important;
+    pointer-events: all !important;
+}
 
 /* ─── Messages ─── */
 .user-msg {
