@@ -33,8 +33,9 @@ st.set_page_config(
     page_title="EduAgent",
     page_icon="🎓",
     layout="wide",
-    initial_sidebar_state="expanded"
+    initial_sidebar_state="auto"
 )
+
 
 # ─── CSS identique à l'original ───
 st.markdown("""
@@ -65,18 +66,13 @@ html, body, [class*="css"] {
 #MainMenu, footer { visibility: hidden; }
 .stDeployButton { display: none; }
 
-/* Rendre le header transparent (pas visibility:hidden qui bloque les clics) */
+/* Header : transparent + hauteur minimale, toggle toujours cliquable */
 header[data-testid="stHeader"] {
     background: transparent !important;
     box-shadow: none !important;
-}
-/* Cacher la barre d'outils interne tout en laissant le toggle de sidebar cliquable */
-header[data-testid="stHeader"] > div:not([data-testid="collapsedControl"]) {
-    display: none !important;
-}
-[data-testid="collapsedControl"] {
-    visibility: visible !important;
-    pointer-events: all !important;
+    height: 0px !important;
+    min-height: 0px !important;
+    overflow: visible !important;
 }
 
 /* ─── Messages ─── */
