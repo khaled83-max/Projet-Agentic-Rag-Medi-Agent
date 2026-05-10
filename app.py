@@ -65,6 +65,9 @@ html, body, [class*="css"] {
 #MainMenu, footer, header { visibility: hidden; }
 .stDeployButton { display: none; }
 
+/* ─── Garder le bouton toggle de la sidebar visible ─── */
+[data-testid="collapsedControl"] { visibility: visible; }
+
 /* ─── Messages ─── */
 .user-msg {
     display: flex;
