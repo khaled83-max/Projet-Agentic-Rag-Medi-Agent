@@ -1,20 +1,24 @@
 """
-agent/orchestrator.py — EduAgent v2
+agent/orchestrator.py — EduAgent v3
 ─────────────────────────────────────────────────────────────────────────────
-Changements vs version originale :
-  1. ConversationBufferMemory : l'agent se souvient des échanges précédents.
-  2. Paramètres dynamiques k et temperature transmis depuis app.py.
-  3. MMR re-ranking : search_type="mmr" avec fetch_k = k*3 pour plus de diversité.
-  4. CustomCallbackHandler : intercepte on_tool_start pour enregistrer l'outil
-     réellement appelé dans st.session_state["last_tool_used"].
-  5. Streaming activé : ChatGroq(streaming=True) + StreamingCallbackHandler
-     qui pousse les tokens dans une queue thread-safe pour st.write_stream().
-  6. L'agent est reconstruit à chaque changement de k ou temperature.
+Compatible LangChain 0.3+ : suppression de ConversationBufferMemory et
+ConversationalRetrievalChain (toutes deux retirées dans 0.3).
+
+Remplacé par :
+  - Gestion de l'historique via HumanMessage / AIMessage (langchain_core)
+  - LCEL chaîne moderne : retriever | prompt | llm | parser
+  - L'historique est passé directement dans le prompt (MessagesPlaceholder)
+  - app.py construit la liste de messages à partir de st.session_state
+
+Fonctionnalités conservées :
+  1. Paramètres dynamiques k et temperature
+  2. MMR re-ranking (search_type="mmr")
+  3. SourceTrackingCallback — détection fiable de l'outil appelé
+  4. StreamingQueueCallback — streaming token par token via queue.Queue
 ─────────────────────────────────────────────────────────────────────────────
 """
 
 import queue
-import threading
 from typing import Any
 
 import streamlit as st
@@ -22,8 +26,7 @@ from langchain_groq import ChatGroq
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.callbacks.base import BaseCallbackHandler
-from langchain_community.memory import ConversationBufferMemory   # déplacé dans langchain_community (LangChain ≥ 0.2)
-from langchain.chains import ConversationalRetrievalChain
+from langchain_core.runnables import RunnablePassthrough, RunnableLambda
 from rag.vector_store import load_vectorstore
 
 
@@ -32,11 +35,9 @@ from rag.vector_store import load_vectorstore
 # ─────────────────────────────────────────────
 class SourceTrackingCallback(BaseCallbackHandler):
     """
-    Intercepte on_tool_start pour mémoriser quel outil a été appelé.
-    Écrit dans st.session_state["last_tool_used"] :
-        "rag"  → retriever local
-        "wiki" → Wikipedia
-        "both" → les deux (si plusieurs outils dans le même tour)
+    Intercepte on_retriever_start et on_tool_start pour enregistrer
+    quel outil a réellement été appelé dans st.session_state["last_tool_used"].
+    Valeurs possibles : "rag" | "wiki" | "both"
     """
 
     def on_retriever_start(self, serialized: dict, query: str, **kwargs: Any) -> None:
@@ -82,14 +83,16 @@ class StreamingQueueCallback(BaseCallbackHandler):
 
 
 # ─────────────────────────────────────────────
-# 3.  Construction de l'agent / chaîne RAG
+# 3.  Construction de la chaîne RAG (LCEL)
 # ─────────────────────────────────────────────
 def build_agent(k: int = 4, temperature: float = 0.0):
     """
     Construit et retourne :
-      - chain  : ConversationalRetrievalChain (avec mémoire)
-      - memory : ConversationBufferMemory  (à stocker dans session_state)
-      - token_q: queue.Queue pour le streaming
+      - chain   : chaîne LCEL avec retriever MMR + mémoire conversationnelle
+      - token_q : queue.Queue pour le streaming token par token
+
+    La chaîne attend un dict avec :
+        { "question": str, "chat_history": list[BaseMessage] }
 
     Paramètres
     ----------
@@ -100,14 +103,14 @@ def build_agent(k: int = 4, temperature: float = 0.0):
     # 3a. Vectorstore + retriever MMR
     vectorstore = load_vectorstore()
     retriever = vectorstore.as_retriever(
-        search_type="mmr",                    # Maximal Marginal Relevance
+        search_type="mmr",
         search_kwargs={"k": k, "fetch_k": max(k * 3, 8)},
     )
 
-    # 3b. File d'attente pour le streaming token-par-token
+    # 3b. File d'attente pour le streaming
     token_q: queue.Queue = queue.Queue()
 
-    # 3c. Callbacks actifs sur cette instance
+    # 3c. Callbacks
     callbacks = [
         SourceTrackingCallback(),
         StreamingQueueCallback(token_q),
@@ -121,20 +124,32 @@ def build_agent(k: int = 4, temperature: float = 0.0):
         callbacks=callbacks,
     )
 
-    # 3e. Mémoire conversationnelle (buffer simple)
-    memory = ConversationBufferMemory(
-        memory_key="chat_history",
-        return_messages=True,
-        output_key="answer",
+    # 3e. Prompt avec historique conversationnel
+    prompt = ChatPromptTemplate.from_messages([
+        (
+            "system",
+            "Tu es EduAgent, un assistant pédagogique expert en IA, "
+            "Machine Learning et Deep Learning. "
+            "Utilise le contexte suivant pour répondre à la question. "
+            "Si tu ne sais pas, dis-le simplement.\n\n"
+            "Contexte :\n{context}",
+        ),
+        MessagesPlaceholder(variable_name="chat_history"),  # mémoire conversationnelle
+        ("human", "{question}"),
+    ])
+
+    # 3f. Fonction pour formater les documents récupérés
+    def format_docs(docs):
+        return "\n\n".join(doc.page_content for doc in docs)
+
+    # 3g. Chaîne LCEL complète
+    chain = (
+        RunnablePassthrough.assign(
+            context=RunnableLambda(lambda x: format_docs(retriever.invoke(x["question"])))
+        )
+        | prompt
+        | llm
+        | StrOutputParser()
     )
 
-    # 3f. Chaîne RAG conversationnelle
-    chain = ConversationalRetrievalChain.from_llm(
-        llm=llm,
-        retriever=retriever,
-        memory=memory,
-        return_source_documents=False,
-        verbose=False,
-    )
-
-    return chain, memory, token_q
+    return chain, token_q

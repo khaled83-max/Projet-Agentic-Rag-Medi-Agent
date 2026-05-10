@@ -1,19 +1,20 @@
 """
-app.py — EduAgent v2
+app.py — EduAgent v3
 ─────────────────────────────────────────────────────────────────────────────
-Changements vs version originale :
-  1. Mémoire conversationnelle : ConversationBufferMemory stockée dans
-     st.session_state["memory"] et réutilisée entre les échanges.
-  2. Sliders fonctionnels : k et temp sont détectés à chaque rendu ;
-     si l'une des valeurs change, l'agent est reconstruit immédiatement.
-  3. Détection de source fiable : on lit st.session_state["last_tool_used"]
-     écrit par SourceTrackingCallback (plus de keyword matching fragile).
-  4. Streaming token par token : st.write_stream() consomme la queue
-     renvoyée par build_agent() — l'invocation se fait dans un thread
-     pour ne pas bloquer le générateur Streamlit.
-  5. Gestion d'erreurs granulaire : erreur API, réseau, corpus vide, FAISS.
-  6. Bouton "Reconstruire l'index FAISS" dans la sidebar.
-  7. Le CSS d'origine est conservé à l'identique.
+Compatible LangChain 0.3+ : la mémoire conversationnelle est gérée
+directement dans st.session_state sous forme de liste de BaseMessage
+(HumanMessage / AIMessage). Plus de ConversationBufferMemory.
+
+La chaîne LCEL reçoit :
+    { "question": str, "chat_history": list[BaseMessage] }
+
+Fonctionnalités actives :
+  1. Mémoire conversationnelle (historique passé dans le prompt)
+  2. Sliders k et température fonctionnels → reconstruction de l'agent
+  3. Détection de source fiable via SourceTrackingCallback
+  4. Streaming token par token avec st.write_stream()
+  5. Gestion d'erreurs granulaire
+  6. Bouton "Reconstruire l'index FAISS"
 ─────────────────────────────────────────────────────────────────────────────
 """
 
@@ -24,6 +25,7 @@ import threading
 
 import streamlit as st
 from dotenv import load_dotenv
+from langchain_core.messages import HumanMessage, AIMessage
 
 load_dotenv()
 
@@ -161,7 +163,6 @@ def _ensure_index():
     from ingestion.chunker import chunk_documents
     from rag.vector_store import build_vectorstore
 
-    # Vérification corpus
     if not os.path.exists("data") or not any(
         f.endswith(".pdf") for f in os.listdir("data")
     ):
@@ -177,21 +178,33 @@ def _ensure_index():
 
 def _build_agent_cached(k: int, temperature: float):
     """
-    Construit l'agent avec les paramètres courants.
-    Stocke chain, memory et token_queue dans session_state.
+    Construit l'agent avec les paramètres courants et le stocke dans session_state.
+    Retourne la chaîne et la queue de streaming.
     """
     from agent.orchestrator import build_agent
 
-    # Assurer que l'index existe
     if not os.path.exists("faiss_index"):
         _ensure_index()
 
-    chain, memory, token_q = build_agent(k=k, temperature=temperature)
-    st.session_state["agent"]     = chain
-    st.session_state["memory"]    = memory
-    st.session_state["token_q"]   = token_q
-    st.session_state["agent_k"]   = k
+    chain, token_q = build_agent(k=k, temperature=temperature)
+    st.session_state["agent"]      = chain
+    st.session_state["token_q"]    = token_q
+    st.session_state["agent_k"]    = k
     st.session_state["agent_temp"] = temperature
+
+
+def _build_chat_history():
+    """
+    Construit la liste de BaseMessage à partir de st.session_state["messages"]
+    pour la passer dans la chaîne LCEL (remplace ConversationBufferMemory).
+    """
+    history = []
+    for msg in st.session_state["messages"]:
+        if msg["role"] == "user":
+            history.append(HumanMessage(content=msg["content"]))
+        elif msg["role"] == "assistant":
+            history.append(AIMessage(content=msg["content"]))
+    return history
 
 
 def _classify_error(e: Exception) -> str:
@@ -215,13 +228,12 @@ def _classify_error(e: Exception) -> str:
 #  INITIALISATION SESSION STATE
 # ══════════════════════════════════════════════════════════════════════════════
 
-if "messages"    not in st.session_state: st.session_state["messages"]    = []
-if "agent"       not in st.session_state: st.session_state["agent"]       = None
-if "memory"      not in st.session_state: st.session_state["memory"]      = None
-if "token_q"     not in st.session_state: st.session_state["token_q"]     = None
-if "agent_k"     not in st.session_state: st.session_state["agent_k"]     = 4
-if "agent_temp"  not in st.session_state: st.session_state["agent_temp"]  = 0.0
-if "last_tool_used" not in st.session_state: st.session_state["last_tool_used"] = "rag"
+if "messages"        not in st.session_state: st.session_state["messages"]        = []
+if "agent"           not in st.session_state: st.session_state["agent"]           = None
+if "token_q"         not in st.session_state: st.session_state["token_q"]         = None
+if "agent_k"         not in st.session_state: st.session_state["agent_k"]         = 4
+if "agent_temp"      not in st.session_state: st.session_state["agent_temp"]      = 0.0
+if "last_tool_used"  not in st.session_state: st.session_state["last_tool_used"]  = "rag"
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -244,12 +256,11 @@ with st.sidebar:
 
     st.markdown("<div style='padding:12px 16px 4px;font-size:11px;color:#999;text-transform:uppercase;letter-spacing:.06em;font-weight:500'>Conversation</div>", unsafe_allow_html=True)
 
-    # Bouton : nouvelle conversation (réinitialise aussi la mémoire)
+    # Bouton : nouvelle conversation
     if st.button("✏️  Nouvelle conversation", use_container_width=True):
-        st.session_state["messages"] = []
-        st.session_state["agent"]    = None   # force rebuild avec nouvelle mémoire
-        st.session_state["memory"]   = None
-        st.session_state["token_q"]  = None
+        st.session_state["messages"]       = []
+        st.session_state["agent"]          = None   # force rebuild avec nouvelle mémoire
+        st.session_state["token_q"]        = None
         st.session_state["last_tool_used"] = "rag"
         st.rerun()
 
@@ -261,7 +272,7 @@ with st.sidebar:
         temp = st.slider("Température LLM", 0.0, 1.0, st.session_state["agent_temp"], 0.1)
         st.caption("Température 0 = réponses précises")
 
-    # Détection changement de sliders → reconstruction de l'agent
+    # Détection changement → reconstruction de l'agent
     params_changed = (
         k    != st.session_state["agent_k"] or
         temp != st.session_state["agent_temp"]
@@ -300,9 +311,7 @@ with st.sidebar:
                 if os.path.exists("faiss_index"):
                     shutil.rmtree("faiss_index")
                 _ensure_index()
-                # Invalider l'agent pour qu'il soit reconstruit avec le nouvel index
-                st.session_state["agent"]  = None
-                st.session_state["memory"] = None
+                st.session_state["agent"]   = None
                 st.session_state["token_q"] = None
                 st.success("Index FAISS reconstruit ✓")
                 st.rerun()
@@ -333,7 +342,6 @@ messages_container = st.container()
 
 with messages_container:
     if not st.session_state["messages"]:
-        # Écran d'accueil
         st.markdown("""
         <div class="welcome-container">
             <div class="welcome-logo">🎓</div>
@@ -356,7 +364,6 @@ with messages_container:
                     st.session_state["pending_input"] = suggestion
 
     else:
-        # Historique des messages
         for msg in st.session_state["messages"]:
             if msg["role"] == "user":
                 st.markdown(f"""
@@ -416,7 +423,7 @@ elif "pending_input" in st.session_state:
     final_input = st.session_state.pop("pending_input")
 
 if final_input:
-    # Ajouter le message utilisateur à l'historique
+    # Ajouter le message utilisateur
     st.session_state["messages"].append({"role": "user", "content": final_input})
 
     # ── Chargement/reconstruction de l'agent si nécessaire ──
@@ -424,13 +431,6 @@ if final_input:
         with st.spinner("⏳ Chargement d'EduAgent…"):
             try:
                 _build_agent_cached(k, temp)
-            except FileNotFoundError as e:
-                st.session_state["messages"].append({
-                    "role": "assistant",
-                    "content": _classify_error(e),
-                    "tool": "rag",
-                })
-                st.rerun()
             except Exception as e:
                 st.session_state["messages"].append({
                     "role": "assistant",
@@ -439,14 +439,18 @@ if final_input:
                 })
                 st.rerun()
 
-    # ── Remise à zéro de l'outil détecté pour ce tour ──
+    # ── Construire l'historique conversationnel ──
+    # On exclut le dernier message utilisateur (déjà ajouté) pour ne pas le doubler
+    chat_history = _build_chat_history()[:-1]
+
+    # ── Remise à zéro de l'outil détecté ──
     st.session_state["last_tool_used"] = "rag"
 
-    # ── Invocation en streaming ──
+    # ── Récupération des objets de la session ──
     chain   = st.session_state["agent"]
     token_q = st.session_state["token_q"]
 
-    # Générateur qui consomme la queue token par token
+    # Générateur qui consomme les tokens de la queue
     def token_generator():
         while True:
             token = token_q.get()
@@ -454,16 +458,15 @@ if final_input:
                 break
             yield token
 
-    # L'invocation de la chaîne bloque jusqu'à la fin → on la lance dans un thread
-    invoke_result = {}
-    invoke_error  = {}
+    # Invocation dans un thread pour ne pas bloquer le générateur Streamlit
+    invoke_error = {}
 
     def _invoke():
         try:
-            result = chain.invoke({"question": final_input})
-            invoke_result["answer"] = (
-                result.get("answer") or result.get("result") or str(result)
-            )
+            chain.invoke({
+                "question": final_input,
+                "chat_history": chat_history,
+            })
         except Exception as exc:
             invoke_error["error"] = exc
             token_q.put(None)   # libère le générateur
@@ -471,13 +474,7 @@ if final_input:
     thread = threading.Thread(target=_invoke, daemon=True)
     thread.start()
 
-    # Affichage en streaming dans la zone de réponse
-    st.markdown("""
-    <div class="ai-msg">
-        <div class="ai-avatar">🎓</div>
-        <div style="width:100%">
-    """, unsafe_allow_html=True)
-
+    # ── Affichage en streaming ──
     with st.spinner("🤔 L'agent réfléchit…"):
         try:
             streamed_text = st.write_stream(token_generator())
@@ -485,26 +482,20 @@ if final_input:
             streamed_text = ""
             invoke_error["error"] = stream_err
 
-    st.markdown("</div></div>", unsafe_allow_html=True)
-
     thread.join(timeout=120)
 
-    # ── Gestion des erreurs granulaire ──
+    # ── Sauvegarde du résultat ──
     if "error" in invoke_error:
-        error_msg = _classify_error(invoke_error["error"])
         st.session_state["messages"].append({
             "role": "assistant",
-            "content": error_msg,
+            "content": _classify_error(invoke_error["error"]),
             "tool": "rag",
         })
     else:
-        # Réponse complète (on utilise le texte streamé, plus fiable)
-        answer = streamed_text or invoke_result.get("answer", "")
         tool_used = st.session_state.get("last_tool_used", "rag")
-
         st.session_state["messages"].append({
             "role": "assistant",
-            "content": answer,
+            "content": streamed_text or "",
             "tool": tool_used,
         })
 
