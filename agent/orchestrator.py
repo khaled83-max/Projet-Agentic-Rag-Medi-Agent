@@ -1,155 +1,173 @@
 """
 agent/orchestrator.py — EduAgent v3
 ─────────────────────────────────────────────────────────────────────────────
-Compatible LangChain 0.3+ : suppression de ConversationBufferMemory et
-ConversationalRetrievalChain (toutes deux retirées dans 0.3).
+5-step agentic reasoning loop (MCP-inspired):
 
-Remplacé par :
-  - Gestion de l'historique via HumanMessage / AIMessage (langchain_core)
-  - LCEL chaîne moderne : retriever | prompt | llm | parser
-  - L'historique est passé directement dans le prompt (MessagesPlaceholder)
-  - app.py construit la liste de messages à partir de st.session_state
+  Step 1 — Router   : classify query → rag | wiki | both | direct
+  Step 2 — Retrieve : FAISS MMR retrieval (if rag/both)
+  Step 3 — Wiki     : Wikipedia search FR→EN (if wiki/both)
+  Step 4 — Internal : keyword extraction (if query asks for it)
+  Step 5 — Generate : build prompt + stream LLM response
 
-Fonctionnalités conservées :
-  1. Paramètres dynamiques k et temperature
-  2. MMR re-ranking (search_type="mmr")
-  3. SourceTrackingCallback — détection fiable de l'outil appelé
-  4. StreamingQueueCallback — streaming token par token via queue.Queue
+Fully decoupled from Streamlit — no `import streamlit` anywhere.
 ─────────────────────────────────────────────────────────────────────────────
 """
-
 import queue
-from typing import Any
+import threading
 
-import streamlit as st
-from langchain_groq import ChatGroq
-from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 from langchain_core.output_parsers import StrOutputParser
-from langchain_core.callbacks.base import BaseCallbackHandler
-from langchain_core.runnables import RunnablePassthrough, RunnableLambda
+
+from agent.router import classify_query
+from agent.tools import search_wikipedia, extract_keywords
+from agent.generation import (
+    build_llm,
+    build_rag_prompt,
+    build_wiki_prompt,
+    build_both_prompt,
+    build_direct_prompt,
+)
 from rag.vector_store import load_vectorstore
 
+# Keywords that trigger the internal keyword-extraction tool
+_KW_TRIGGERS = {
+    "keyword", "keywords", "mots-clés", "mots clés", "mot-clé", "mot clé",
+    "résume", "résumé", "summarize", "summary", "extract", "extraire",
+    "liste des concepts", "liste de concepts",
+}
 
-# ─────────────────────────────────────────────
-# 1.  Callback : détection fiable de l'outil
-# ─────────────────────────────────────────────
-class SourceTrackingCallback(BaseCallbackHandler):
+
+def _wants_keywords(text: str) -> bool:
+    lower = text.lower()
+    return any(t in lower for t in _KW_TRIGGERS)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+def run_agent(
+    question: str,
+    chat_history: list,
+    k: int = 4,
+    temperature: float = 0.0,
+) -> tuple:
     """
-    Intercepte on_retriever_start et on_tool_start pour enregistrer
-    quel outil a réellement été appelé dans st.session_state["last_tool_used"].
-    Valeurs possibles : "rag" | "wiki" | "both"
+    Execute the full agentic loop in a background daemon thread.
+
+    Returns
+    -------
+    token_q : queue.Queue  — LLM tokens (sentinel = None marks end-of-stream)
+    meta    : dict         — populated as the thread progresses:
+                              route, reason, thoughts, wiki_url, keywords, error
+    thread  : Thread       — caller can join() to wait for completion
     """
-
-    def on_retriever_start(self, serialized: dict, query: str, **kwargs: Any) -> None:
-        """Appelé quand le retriever FAISS démarre."""
-        current = st.session_state.get("last_tool_used", None)
-        if current == "wiki":
-            st.session_state["last_tool_used"] = "both"
-        else:
-            st.session_state["last_tool_used"] = "rag"
-
-    def on_tool_start(self, serialized: dict, input_str: str, **kwargs: Any) -> None:
-        """Appelé quand un outil LangChain (ex. Wikipedia) démarre."""
-        tool_name = serialized.get("name", "").lower()
-        if "wiki" in tool_name:
-            current = st.session_state.get("last_tool_used", None)
-            if current == "rag":
-                st.session_state["last_tool_used"] = "both"
-            else:
-                st.session_state["last_tool_used"] = "wiki"
-
-
-# ─────────────────────────────────────────────
-# 2.  Callback : streaming token par token
-# ─────────────────────────────────────────────
-class StreamingQueueCallback(BaseCallbackHandler):
-    """
-    Pousse chaque token dans une queue thread-safe.
-    app.py lit cette queue via un générateur pour st.write_stream().
-    Le sentinel None signale la fin du stream.
-    """
-
-    def __init__(self, token_queue: queue.Queue):
-        self.q = token_queue
-
-    def on_llm_new_token(self, token: str, **kwargs: Any) -> None:
-        self.q.put(token)
-
-    def on_llm_end(self, *args: Any, **kwargs: Any) -> None:
-        self.q.put(None)  # sentinel : fin du flux
-
-    def on_llm_error(self, error: Exception, **kwargs: Any) -> None:
-        self.q.put(None)  # libère le générateur même en cas d'erreur
-
-
-# ─────────────────────────────────────────────
-# 3.  Construction de la chaîne RAG (LCEL)
-# ─────────────────────────────────────────────
-def build_agent(k: int = 4, temperature: float = 0.0):
-    """
-    Construit et retourne :
-      - chain   : chaîne LCEL avec retriever MMR + mémoire conversationnelle
-      - token_q : queue.Queue pour le streaming token par token
-
-    La chaîne attend un dict avec :
-        { "question": str, "chat_history": list[BaseMessage] }
-
-    Paramètres
-    ----------
-    k           : nombre de chunks récupérés (MMR)
-    temperature : température du LLM Groq
-    """
-
-    # 3a. Vectorstore + retriever MMR
-    vectorstore = load_vectorstore()
-    retriever = vectorstore.as_retriever(
-        search_type="mmr",
-        search_kwargs={"k": k, "fetch_k": max(k * 3, 8)},
-    )
-
-    # 3b. File d'attente pour le streaming
     token_q: queue.Queue = queue.Queue()
+    meta: dict = {
+        "route":    "rag",
+        "reason":   "",
+        "thoughts": [],
+        "wiki_url": "",
+        "keywords": [],
+        "error":    None,
+    }
 
-    # 3c. Callbacks
-    callbacks = [
-        SourceTrackingCallback(),
-        StreamingQueueCallback(token_q),
-    ]
+    def _run():
+        thoughts = meta["thoughts"]
+        try:
+            # ── STEP 1: Route ────────────────────────────────────────────────
+            thoughts.append(f"🔍 **Analyse de la requête** : « {question} »")
+            routing        = classify_query(question)
+            route          = routing["route"]
+            meta["route"]  = route
+            meta["reason"] = routing["reason"]
+            thoughts.append(
+                f"🗺️ **Route sélectionnée** : `{route}` — {routing['reason']}"
+            )
 
-    # 3d. LLM Groq avec streaming
-    llm = ChatGroq(
-        model_name="llama-3.3-70b-versatile",
-        temperature=temperature,
-        streaming=True,
-        callbacks=callbacks,
-    )
+            # ── STEP 2: FAISS retrieval ──────────────────────────────────────
+            context = ""
+            if route in ("rag", "both"):
+                thoughts.append("📚 **Recherche FAISS** (MMR re-ranking)…")
+                try:
+                    vs        = load_vectorstore()
+                    retriever = vs.as_retriever(
+                        search_type="mmr",
+                        search_kwargs={"k": k, "fetch_k": max(k * 3, 8)},
+                    )
+                    docs    = retriever.invoke(question)
+                    context = "\n\n".join(d.page_content for d in docs)
+                    thoughts.append(f"✅ **{len(docs)} chunks** récupérés depuis FAISS.")
+                except Exception as exc:
+                    thoughts.append(f"⚠️ Erreur FAISS : {exc}")
 
-    # 3e. Prompt avec historique conversationnel
-    prompt = ChatPromptTemplate.from_messages([
-        (
-            "system",
-            "Tu es EduAgent, un assistant pédagogique expert en IA, "
-            "Machine Learning et Deep Learning. "
-            "Utilise le contexte suivant pour répondre à la question. "
-            "Si tu ne sais pas, dis-le simplement.\n\n"
-            "Contexte :\n{context}",
-        ),
-        MessagesPlaceholder(variable_name="chat_history"),  # mémoire conversationnelle
-        ("human", "{question}"),
-    ])
+            # ── STEP 3: Wikipedia search ─────────────────────────────────────
+            wiki_content = "Aucune information Wikipedia utilisée."
+            if route in ("wiki", "both"):
+                thoughts.append("🌐 **Wikipedia** (FR → EN fallback)…")
+                wr = search_wikipedia(question)
+                if wr["found"]:
+                    lang_lbl          = "français" if wr["lang"] == "fr" else "anglais"
+                    wiki_content      = f"[{wr['title']}]\n{wr['summary']}"
+                    meta["wiki_url"]  = wr["url"]
+                    thoughts.append(
+                        f"✅ **Wikipedia ({lang_lbl})** : « {wr['title']} »"
+                    )
+                else:
+                    thoughts.append("⚠️ Aucun résultat Wikipedia trouvé.")
 
-    # 3f. Fonction pour formater les documents récupérés
-    def format_docs(docs):
-        return "\n\n".join(doc.page_content for doc in docs)
+            # ── STEP 4: Internal keyword tool ────────────────────────────────
+            if _wants_keywords(question):
+                source = context or wiki_content or question
+                thoughts.append("🔑 **Outil interne** : extraction de mots-clés…")
+                kws             = extract_keywords(source, top_n=8)
+                meta["keywords"] = kws
+                thoughts.append(f"✅ **Mots-clés** : {', '.join(kws)}")
+                if context:
+                    context = f"Mots-clés principaux : {', '.join(kws)}\n\n{context}"
 
-    # 3g. Chaîne LCEL complète
-    chain = (
-        RunnablePassthrough.assign(
-            context=RunnableLambda(lambda x: format_docs(retriever.invoke(x["question"])))
-        )
-        | prompt
-        | llm
-        | StrOutputParser()
-    )
+            # ── STEP 5: Build prompt + stream LLM ───────────────────────────
+            thoughts.append("🧠 **Génération de la réponse** (streaming)…")
+            llm = build_llm(temperature=temperature, token_queue=token_q)
 
-    return chain, token_q
+            if route == "rag":
+                chain  = build_rag_prompt() | llm | StrOutputParser()
+                inputs = {
+                    "question": question,
+                    "context": context or "Aucun contexte trouvé.",
+                    "chat_history": chat_history,
+                }
+            elif route == "wiki":
+                chain  = build_wiki_prompt() | llm | StrOutputParser()
+                inputs = {
+                    "question": question,
+                    "wiki_content": wiki_content,
+                    "chat_history": chat_history,
+                }
+            elif route == "both":
+                chain  = build_both_prompt() | llm | StrOutputParser()
+                inputs = {
+                    "question": question,
+                    "context": context or "Aucun contexte de cours trouvé.",
+                    "wiki_content": wiki_content,
+                    "chat_history": chat_history,
+                }
+            else:  # direct
+                chain  = build_direct_prompt() | llm | StrOutputParser()
+                inputs = {
+                    "question": question,
+                    "chat_history": chat_history,
+                }
+
+            chain.invoke(inputs)
+            thoughts.append("✅ **Réponse générée avec succès.**")
+
+        except Exception as exc:
+            meta["error"] = exc
+            token_q.put(None)   # unblock the consumer
+
+    thread = threading.Thread(target=_run, daemon=True)
+    thread.start()
+    return token_q, meta, thread
+
+
+# ── Backward-compatibility shim ───────────────────────────────────────────────
+def build_agent(k: int = 4, temperature: float = 0.0):
+    """Kept so any stale import of build_agent() doesn't crash. Use run_agent()."""
+    return None, queue.Queue()
