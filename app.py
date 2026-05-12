@@ -92,6 +92,7 @@ header[data-testid="stHeader"] {
 .source-wiki   { background:#E6F1FB; color:#0C447C; }
 .source-both   { background:#F5F0FF; color:#3C3489; }
 .source-direct { background:#FFF4E5; color:#7A4100; }
+.source-openlibrary { background:#FFF0F7; color:#7A0048; }
 
 /* Welcome */
 .welcome-container {
@@ -153,10 +154,11 @@ def _classify_error(exc: Exception) -> str:
 
 def _route_tag(route: str) -> str:
     tags = {
-        "rag":    '<span class="source-tag source-rag">📚 Cours</span>',
-        "wiki":   '<span class="source-tag source-wiki">🌐 Wikipedia</span>',
-        "both":   '<span class="source-tag source-both">🔀 Cours + Wikipedia</span>',
-        "direct": '<span class="source-tag source-direct">💬 Réponse directe</span>',
+        "rag":         '<span class="source-tag source-rag">📚 Cours</span>',
+        "wiki":        '<span class="source-tag source-wiki">🌐 Wikipedia</span>',
+        "both":        '<span class="source-tag source-both">🔀 Cours + Wikipedia</span>',
+        "direct":      '<span class="source-tag source-direct">💬 Réponse directe</span>',
+        "openlibrary": '<span class="source-tag source-openlibrary">📖 Open Library</span>',
     }
     return tags.get(route, tags["rag"])
 
@@ -326,8 +328,17 @@ with messages_container:
                 wiki_url = msg.get("wiki_url", "")
                 if wiki_url:
                     st.markdown(
-                        f"<small>📖 Source : <a href='{wiki_url}' target='_blank'>"
+                        f"<small>🔗 Source Wikipedia : <a href='{wiki_url}' target='_blank'>"
                         f"{wiki_url}</a></small>",
+                        unsafe_allow_html=True,
+                    )
+
+                # ── Open Library book count ──────────────────────────────────
+                ol_count = msg.get("ol_count", 0)
+                if ol_count and ol_count > 0:
+                    st.markdown(
+                        f"<small>📖 Open Library : **{ol_count}** livre(s) trouvé(s) "
+                        f"— voir le raisonnement de l'agent pour les détails</small>",
                         unsafe_allow_html=True,
                     )
 
@@ -362,7 +373,7 @@ with st.form("chat_form", clear_on_submit=True):
         submitted = st.form_submit_button("↑ Envoyer", use_container_width=True)
 
 st.caption(
-    "EduAgent raisonne avant de répondre · Cours PDF · Wikipedia · Groq Llama 3"
+    "EduAgent raisonne avant de répondre · Cours PDF · Wikipedia · Open Library · Groq Llama 3"
 )
 
 
@@ -438,6 +449,7 @@ if final_input:
             "thoughts": meta.get("thoughts", []),
             "wiki_url": meta.get("wiki_url", ""),
             "keywords": meta.get("keywords", []),
+            "ol_count": meta.get("ol_count", 0),
         })
 
     st.rerun()

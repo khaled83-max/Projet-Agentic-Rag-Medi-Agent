@@ -1,13 +1,14 @@
 """
 agent/orchestrator.py — EduAgent v3
 ─────────────────────────────────────────────────────────────────────────────
-5-step agentic reasoning loop (MCP-inspired):
+Agentic reasoning loop (MCP-inspired) — now with 5 tools:
 
-  Step 1 — Router   : classify query → rag | wiki | both | direct
-  Step 2 — Retrieve : FAISS MMR retrieval (if rag/both)
-  Step 3 — Wiki     : Wikipedia search FR→EN (if wiki/both)
-  Step 4 — Internal : keyword extraction (if query asks for it)
-  Step 5 — Generate : build prompt + stream LLM response
+  Step 1 — Router      : classify query → rag | wiki | both | openlibrary | direct
+  Step 2 — FAISS       : MMR retrieval (if rag / both)
+  Step 3a— Wikipedia   : search FR→EN (if wiki / both)
+  Step 3b— Open Library: book search (if openlibrary)
+  Step 4 — Keywords    : extract keywords from context (if user requests it)
+  Step 5 — Generate    : build prompt + stream LLM response
 
 Fully decoupled from Streamlit — no `import streamlit` anywhere.
 ─────────────────────────────────────────────────────────────────────────────
@@ -18,13 +19,14 @@ import threading
 from langchain_core.output_parsers import StrOutputParser
 
 from agent.router import classify_query
-from agent.tools import search_wikipedia, extract_keywords
+from agent.tools import search_wikipedia, extract_keywords, search_openlibrary
 from agent.generation import (
     build_llm,
     build_rag_prompt,
     build_wiki_prompt,
     build_both_prompt,
     build_direct_prompt,
+    build_openlibrary_prompt,
 )
 from rag.vector_store import load_vectorstore
 
@@ -65,6 +67,8 @@ def run_agent(
         "thoughts": [],
         "wiki_url": "",
         "keywords": [],
+        "ol_books": "",        # Raw Open Library result string
+        "ol_count": 0,         # Number of books returned
         "error":    None,
     }
 
@@ -97,7 +101,7 @@ def run_agent(
                 except Exception as exc:
                     thoughts.append(f"⚠️ Erreur FAISS : {exc}")
 
-            # ── STEP 3: Wikipedia search ─────────────────────────────────────
+            # ── STEP 3a: Wikipedia search ───────────────────────────────────
             wiki_content = "Aucune information Wikipedia utilisée."
             if route in ("wiki", "both"):
                 thoughts.append("🌐 **Wikipedia** (FR → EN fallback)…")
@@ -111,6 +115,30 @@ def run_agent(
                     )
                 else:
                     thoughts.append("⚠️ Aucun résultat Wikipedia trouvé.")
+
+            # ── STEP 3b: Open Library search ───────────────────────────────
+            ol_results = ""
+            if route == "openlibrary":
+                # Tool: Open Library Search (external API, timeout 10 s)
+                thoughts.append(
+                    f"📚 **Open Library Search** — requête : `{question}`"
+                )
+                ol_results = search_openlibrary(question)  # returns formatted str
+
+                # Count number of books found (each entry starts with 📖)
+                n_books = ol_results.count("📖")
+                meta["ol_books"] = ol_results
+                meta["ol_count"] = n_books
+
+                if ol_results.startswith("Error") or ol_results.startswith("No books"):
+                    # API failed or no results — log and fall through to direct answer
+                    thoughts.append(f"⚠️ Open Library : {ol_results}")
+                    ol_results = ""   # empty → LLM will answer from its own knowledge
+                    meta["ol_count"] = 0
+                else:
+                    thoughts.append(
+                        f"✅ **{n_books} livre(s)** retourné(s) depuis Open Library."
+                    )
 
             # ── STEP 4: Internal keyword tool ────────────────────────────────
             if _wants_keywords(question):
@@ -148,6 +176,25 @@ def run_agent(
                     "wiki_content": wiki_content,
                     "chat_history": chat_history,
                 }
+            elif route == "openlibrary":
+                # If ol_results is empty (API error/no results), fall back to direct
+                if ol_results:
+                    chain  = build_openlibrary_prompt() | llm | StrOutputParser()
+                    inputs = {
+                        "question":    question,
+                        "ol_results":  ol_results,
+                        "chat_history": chat_history,
+                    }
+                else:
+                    # Graceful fallback: API failed → LLM answers from own knowledge
+                    thoughts.append(
+                        "🔄 **Fallback** : Open Library indisponible, réponse depuis la connaissance interne."
+                    )
+                    chain  = build_direct_prompt() | llm | StrOutputParser()
+                    inputs = {
+                        "question":    question,
+                        "chat_history": chat_history,
+                    }
             else:  # direct
                 chain  = build_direct_prompt() | llm | StrOutputParser()
                 inputs = {

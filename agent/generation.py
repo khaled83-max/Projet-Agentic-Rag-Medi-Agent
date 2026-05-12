@@ -1,6 +1,7 @@
 """
 agent/generation.py — EduAgent v3
-LLM factory + prompt templates for every route (rag / wiki / both / direct).
+LLM factory + prompt templates for every route
+(rag / wiki / both / openlibrary / direct).
 """
 import queue
 from typing import Any
@@ -107,6 +108,25 @@ def build_direct_prompt() -> ChatPromptTemplate:
     """Direct: no retrieval, pure LLM answer."""
     return ChatPromptTemplate.from_messages([
         ("system", _SYS_BASE + "\nRéponds directement et de manière concise."),
+        MessagesPlaceholder(variable_name="chat_history"),
+        ("human", "{question}"),
+    ])
+
+
+def build_openlibrary_prompt() -> ChatPromptTemplate:
+    """Open Library: present book results conversationally and add value."""
+    return ChatPromptTemplate.from_messages([
+        (
+            "system",
+            _SYS_BASE + "\n\n"
+            "Voici des résultats de recherche depuis Open Library (openlibrary.org) "
+            "correspondant à la requête de l'utilisateur.\n"
+            "Présente ces livres de manière engageante, explique brièvement "
+            "la pertinence de chaque ouvrage, et ajoute une recommandation "
+            "personnalisée basée sur le contexte de la question.\n\n"
+            "=== RÉSULTATS OPEN LIBRARY ===\n{ol_results}\n"
+            "==============================",
+        ),
         MessagesPlaceholder(variable_name="chat_history"),
         ("human", "{question}"),
     ])
