@@ -97,8 +97,10 @@ def build_both_prompt() -> ChatPromptTemplate:
         (
             "system",
             _SYS_BASE + "\n\n"
-            "Combine les deux sources pour fournir une réponse médicale complète.\n"
-            "Indique clairement ce qui provient des documents médicaux et ce qui provient de Wikipedia.\n\n"
+            "Règle de priorité stricte :\n"
+            "1. LIS D'ABORD les DOCUMENTS MÉDICAUX. Si la réponse s'y trouve, utilise UNIQUEMENT ces documents pour répondre et ignore totalement Wikipedia.\n"
+            "2. Si et seulement si les documents médicaux ne contiennent PAS la réponse, utilise la SOURCE WIKIPEDIA.\n"
+            "3. Précise toujours la source que tu as utilisée (ex: 'Selon les documents médicaux...' ou 'D'après Wikipedia...').\n\n"
             "=== DOCUMENTS MÉDICAUX ===\n{context}\n"
             "=========================\n\n"
             "=== SOURCE WIKIPEDIA ===\n{wiki_content}\n"

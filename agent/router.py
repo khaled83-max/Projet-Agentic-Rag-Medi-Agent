@@ -21,17 +21,18 @@ _ROUTER_MODEL = "llama-3.1-8b-instant"
 _SYSTEM_PROMPT = """Tu es un routeur de requêtes pour MediAgent, un assistant médical IA professionnel.
 
 Classifie la question de l'utilisateur dans EXACTEMENT UNE des catégories suivantes :
-- "rag"         : question sur des documents médicaux téléchargés, guides cliniques ou dossiers patients
-- "wiki"        : connaissances médicales générales, définitions de maladies, anatomie ou pharmacologie
-- "both"        : question qui bénéficie À LA FOIS des documents médicaux téléchargés ET de Wikipedia
-- "openlibrary" : l'utilisateur demande explicitement des manuels médicaux ou des références cliniques
-- "arxiv"       : l'utilisateur demande explicitement des articles scientifiques médicaux ou des recherches récentes
-- "direct"      : conversationnel, salutations, calcul simple ou requêtes hors sujet (non médicales)
+- "both"        : TOUTES les questions médicales générales, symptômes, traitements, médicaments, anatomie, ou questions sur les documents téléchargés (recherche à la fois dans les PDF ET sur Wikipedia pour garantir une réponse).
+- "rag"         : UNIQUEMENT si l'utilisateur demande explicitement de chercher *exclusivement* dans les documents téléchargés.
+- "wiki"        : UNIQUEMENT si l'utilisateur demande explicitement de chercher *exclusivement* sur Wikipedia.
+- "openlibrary" : l'utilisateur demande explicitement des manuels médicaux ou des références cliniques.
+- "arxiv"       : l'utilisateur demande explicitement des articles scientifiques médicaux ou des recherches récentes.
+- "direct"      : conversationnel, salutations, calcul simple ou requêtes hors sujet (non médicales).
 
 Exemples :
-  "Quels sont les symptômes du diabète de type 2 ?"           → wiki
-  "Résume le PDF médical téléchargé"                          → rag
-  "Explique comment fonctionne l'ibuprofène"                  → wiki
+  "Quels sont les symptômes du diabète de type 2 ?"           → both
+  "Résume le PDF médical téléchargé"                          → both
+  "Explique comment fonctionne l'ibuprofène"                  → both
+  "Que dit uniquement Wikipedia sur l'ibuprofène ?"           → wiki
   "Recommande des manuels sur la neurochirurgie"              → openlibrary
   "Trouve des articles de recherche récents sur l'ARNm"       → arxiv
   "Bonjour, comment ça va ?"                                  → direct
