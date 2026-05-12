@@ -3,13 +3,14 @@ agent/tools.py — EduAgent v3
 Internal tool  : keyword extractor (pure Python, no extra deps)
 External tool 1: Wikipedia search (French first, English fallback)
 External tool 2: Open Library book search (openlibrary.org REST API)
+External tool 3: ArXiv search (academic papers)
 """
 import re
 from collections import Counter
 
 import requests
 import wikipedia
-from langchain.tools import Tool
+from langchain_core.tools import Tool
 
 # ── Stop-words (FR + EN) ─────────────────────────────────────────────────────
 _STOP = {
@@ -166,4 +167,67 @@ openlibrary_tool = Tool(
         "wants references on an academic topic, or requests books by a specific author. "
         "Input should be a plain search string (title, author, topic, or ISBN)."
     ),
+)
+
+
+# ── External Tool 3: ArXiv Search ─────────────────────────────────────────────
+def search_arxiv(query: str) -> str:
+    """
+    External tool — search ArXiv for academic papers.
+    
+    Parameters
+    ----------
+    query : search string
+    
+    Returns
+    -------
+    Formatted string with paper details, or an error/empty message.
+    """
+    url = f"https://export.arxiv.org/api/query?search_query=all:{requests.utils.quote(query)}&max_results=3"
+    try:
+        response = requests.get(url, timeout=10)
+        response.raise_for_status()
+        
+        import xml.etree.ElementTree as ET
+        root = ET.fromstring(response.content)
+        ns = {'atom': 'http://www.w3.org/2005/Atom'}
+        
+        results = []
+        for entry in root.findall('atom:entry', ns):
+            title = entry.find('atom:title', ns)
+            title_text = title.text.strip().replace('\n', ' ') if title is not None else "Unknown Title"
+            
+            summary = entry.find('atom:summary', ns)
+            summary_text = summary.text.strip().replace('\n', ' ')[:300] if summary is not None else "No summary available."
+            
+            authors = []
+            for author in entry.findall('atom:author', ns):
+                name = author.find('atom:name', ns)
+                if name is not None and name.text:
+                    authors.append(name.text.strip())
+            authors_str = ", ".join(authors) if authors else "Unknown Authors"
+            
+            results.append(
+                f"📄 **{title_text}**\n"
+                f"   👥 {authors_str}\n"
+                f"   📝 {summary_text}..."
+            )
+            
+        return "\n\n".join(results) if results else "No papers found for this query on arXiv."
+        
+    except requests.exceptions.Timeout:
+        return "Error: ArXiv API request timed out (>10 s)."
+    except requests.exceptions.RequestException as exc:
+        return f"Error fetching from ArXiv: {exc}"
+    except Exception as exc:
+        return f"Unexpected error querying ArXiv: {exc}"
+
+arxiv_tool = Tool(
+    name="ArXiv Search",
+    func=search_arxiv,
+    description=(
+        "Search academic papers on arXiv. "
+        "Use this tool for scientific or technical questions, or when the user specifically asks for research papers. "
+        "Input should be a plain search string."
+    )
 )

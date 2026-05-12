@@ -3,10 +3,11 @@ agent/orchestrator.py — EduAgent v3
 ─────────────────────────────────────────────────────────────────────────────
 Agentic reasoning loop (MCP-inspired) — now with 5 tools:
 
-  Step 1 — Router      : classify query → rag | wiki | both | openlibrary | direct
+  Step 1 — Router      : classify query → rag | wiki | both | openlibrary | arxiv | direct
   Step 2 — FAISS       : MMR retrieval (if rag / both)
   Step 3a— Wikipedia   : search FR→EN (if wiki / both)
   Step 3b— Open Library: book search (if openlibrary)
+  Step 3c— ArXiv       : paper search (if arxiv)
   Step 4 — Keywords    : extract keywords from context (if user requests it)
   Step 5 — Generate    : build prompt + stream LLM response
 
@@ -19,7 +20,7 @@ import threading
 from langchain_core.output_parsers import StrOutputParser
 
 from agent.router import classify_query
-from agent.tools import search_wikipedia, extract_keywords, search_openlibrary
+from agent.tools import search_wikipedia, extract_keywords, search_openlibrary, search_arxiv
 from agent.generation import (
     build_llm,
     build_rag_prompt,
@@ -27,6 +28,7 @@ from agent.generation import (
     build_both_prompt,
     build_direct_prompt,
     build_openlibrary_prompt,
+    build_arxiv_prompt,
 )
 from rag.vector_store import load_vectorstore
 
@@ -69,6 +71,8 @@ def run_agent(
         "keywords": [],
         "ol_books": "",        # Raw Open Library result string
         "ol_count": 0,         # Number of books returned
+        "arxiv_papers": "",    # Raw ArXiv result string
+        "arxiv_count": 0,      # Number of papers returned
         "error":    None,
     }
 
@@ -140,6 +144,27 @@ def run_agent(
                         f"✅ **{n_books} livre(s)** retourné(s) depuis Open Library."
                     )
 
+            # ── STEP 3c: ArXiv search ───────────────────────────────────────
+            arxiv_results = ""
+            if route == "arxiv":
+                thoughts.append(
+                    f"🎓 **ArXiv Search** — requête : `{question}`"
+                )
+                arxiv_results = search_arxiv(question)
+
+                n_papers = arxiv_results.count("📄")
+                meta["arxiv_papers"] = arxiv_results
+                meta["arxiv_count"] = n_papers
+
+                if arxiv_results.startswith("Error") or arxiv_results.startswith("No papers"):
+                    thoughts.append(f"⚠️ ArXiv : {arxiv_results}")
+                    arxiv_results = ""
+                    meta["arxiv_count"] = 0
+                else:
+                    thoughts.append(
+                        f"✅ **{n_papers} article(s)** retourné(s) depuis ArXiv."
+                    )
+
             # ── STEP 4: Internal keyword tool ────────────────────────────────
             if _wants_keywords(question):
                 source = context or wiki_content or question
@@ -193,6 +218,23 @@ def run_agent(
                     chain  = build_direct_prompt() | llm | StrOutputParser()
                     inputs = {
                         "question":    question,
+                        "chat_history": chat_history,
+                    }
+            elif route == "arxiv":
+                if arxiv_results:
+                    chain = build_arxiv_prompt() | llm | StrOutputParser()
+                    inputs = {
+                        "question": question,
+                        "arxiv_results": arxiv_results,
+                        "chat_history": chat_history,
+                    }
+                else:
+                    thoughts.append(
+                        "🔄 **Fallback** : ArXiv indisponible, réponse depuis la connaissance interne."
+                    )
+                    chain = build_direct_prompt() | llm | StrOutputParser()
+                    inputs = {
+                        "question": question,
                         "chat_history": chat_history,
                     }
             else:  # direct

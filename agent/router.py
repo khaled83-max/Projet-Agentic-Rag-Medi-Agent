@@ -7,6 +7,7 @@ Routes:
   "wiki"        — encyclopedic/general knowledge → Wikipedia
   "both"        — benefits from course + Wikipedia
   "openlibrary" — book/author search → Open Library API
+  "arxiv"       — scientific papers/research → ArXiv API
   "direct"      — conversational / no retrieval needed
 """
 import os
@@ -24,6 +25,7 @@ Classify the user question into EXACTLY ONE category:
 - "wiki"        : question needing encyclopedic/general knowledge not in course notes
 - "both"        : question that benefits from BOTH course material AND Wikipedia
 - "openlibrary" : the user explicitly asks for book recommendations, books by an author, or academic reading references
+- "arxiv"       : the user explicitly asks for scientific papers, recent research, or technical papers
 - "direct"      : conversational, greeting, simple calculation, or can be answered without any retrieval
 
 Examples:
@@ -31,8 +33,8 @@ Examples:
   "Qui a inventé le Transformer ?"               → wiki
   "Explique les embeddings"                       → both
   "Recommande des livres sur le machine learning" → openlibrary
-  "Trouve des livres de Ibn Khaldoun"             → openlibrary
-  "Books about Python programming"                → openlibrary
+  "Trouve des articles de recherche sur GPT-4"    → arxiv
+  "Scientific papers about quantum computing"     → arxiv
   "Merci, c'est clair !"                          → direct
 
 Respond with ONLY valid JSON — no other text:
@@ -56,7 +58,7 @@ def classify_query(query: str) -> dict:
         result = json.loads(response.content.strip())
         route = result.get("route", "both")
         # Validate: only accept known routes
-        if route not in ("rag", "wiki", "both", "openlibrary", "direct"):
+        if route not in ("rag", "wiki", "both", "openlibrary", "arxiv", "direct"):
             route = "both"
         return {"route": route, "reason": result.get("reason", "")}
     except Exception as exc:

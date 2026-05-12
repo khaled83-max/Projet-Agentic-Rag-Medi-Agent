@@ -1,7 +1,7 @@
 """
 agent/generation.py — EduAgent v3
 LLM factory + prompt templates for every route
-(rag / wiki / both / openlibrary / direct).
+(rag / wiki / both / openlibrary / arxiv / direct).
 """
 import queue
 from typing import Any
@@ -130,3 +130,23 @@ def build_openlibrary_prompt() -> ChatPromptTemplate:
         MessagesPlaceholder(variable_name="chat_history"),
         ("human", "{question}"),
     ])
+
+
+def build_arxiv_prompt() -> ChatPromptTemplate:
+    """ArXiv: present academic papers conversationally."""
+    return ChatPromptTemplate.from_messages([
+        (
+            "system",
+            _SYS_BASE + "\n\n"
+            "Voici des résultats de recherche d'articles scientifiques depuis arXiv "
+            "correspondant à la requête de l'utilisateur.\n"
+            "Présente ces articles de manière structurée et claire. "
+            "Résume très brièvement l'apport de chaque papier pour aider l'utilisateur "
+            "à comprendre s'il est pertinent pour sa recherche.\n\n"
+            "=== RÉSULTATS ARXIV ===\n{arxiv_results}\n"
+            "=======================",
+        ),
+        MessagesPlaceholder(variable_name="chat_history"),
+        ("human", "{question}"),
+    ])
+

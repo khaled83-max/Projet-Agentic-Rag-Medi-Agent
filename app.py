@@ -93,6 +93,7 @@ header[data-testid="stHeader"] {
 .source-both   { background:#F5F0FF; color:#3C3489; }
 .source-direct { background:#FFF4E5; color:#7A4100; }
 .source-openlibrary { background:#FFF0F7; color:#7A0048; }
+.source-arxiv { background:#F0F4FF; color:#004085; }
 
 /* Welcome */
 .welcome-container {
@@ -159,6 +160,7 @@ def _route_tag(route: str) -> str:
         "both":        '<span class="source-tag source-both">🔀 Cours + Wikipedia</span>',
         "direct":      '<span class="source-tag source-direct">💬 Réponse directe</span>',
         "openlibrary": '<span class="source-tag source-openlibrary">📖 Open Library</span>',
+        "arxiv":       '<span class="source-tag source-arxiv">🎓 ArXiv</span>',
     }
     return tags.get(route, tags["rag"])
 
@@ -342,6 +344,15 @@ with messages_container:
                         unsafe_allow_html=True,
                     )
 
+                # ── ArXiv paper count ────────────────────────────────────────
+                arxiv_count = msg.get("arxiv_count", 0)
+                if arxiv_count and arxiv_count > 0:
+                    st.markdown(
+                        f"<small>🎓 ArXiv : **{arxiv_count}** article(s) scientifique(s) trouvé(s) "
+                        f"— voir le raisonnement de l'agent pour les détails</small>",
+                        unsafe_allow_html=True,
+                    )
+
                 # ── Keyword pills ────────────────────────────────────────────
                 kws = msg.get("keywords", [])
                 if kws:
@@ -373,7 +384,7 @@ with st.form("chat_form", clear_on_submit=True):
         submitted = st.form_submit_button("↑ Envoyer", use_container_width=True)
 
 st.caption(
-    "EduAgent raisonne avant de répondre · Cours PDF · Wikipedia · Open Library · Groq Llama 3"
+    "EduAgent raisonne avant de répondre · Cours PDF · Wikipedia · Open Library · ArXiv · Groq Llama 3"
 )
 
 
@@ -450,6 +461,7 @@ if final_input:
             "wiki_url": meta.get("wiki_url", ""),
             "keywords": meta.get("keywords", []),
             "ol_count": meta.get("ol_count", 0),
+            "arxiv_count": meta.get("arxiv_count", 0),
         })
 
     st.rerun()
