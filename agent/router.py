@@ -1,14 +1,14 @@
 """
-agent/router.py — EduAgent v3
+agent/router.py — MediAgent
 LLM-based query classifier using llama-3.1-8b-instant (fast + cheap).
 
 Routes:
-  "rag"         — course-specific content → FAISS retrieval
-  "wiki"        — encyclopedic/general knowledge → Wikipedia
-  "both"        — benefits from course + Wikipedia
-  "openlibrary" — book/author search → Open Library API
-  "arxiv"       — scientific papers/research → ArXiv API
-  "direct"      — conversational / no retrieval needed
+  "rag"         — specific medical documents/uploaded PDFs → FAISS retrieval
+  "wiki"        — general medical/disease/anatomy → Wikipedia
+  "both"        — benefits from uploaded medical PDFs + Wikipedia
+  "openlibrary" — medical textbooks/references → Open Library API
+  "arxiv"       — scientific medical papers/research → ArXiv API
+  "direct"      — conversational / greeting / off-topic
 """
 import os
 import json
@@ -18,27 +18,26 @@ from langchain_core.messages import HumanMessage, SystemMessage
 
 _ROUTER_MODEL = "llama-3.1-8b-instant"
 
-_SYSTEM_PROMPT = """You are a query router for EduAgent, an educational AI assistant on AI, Machine Learning, and Deep Learning.
+_SYSTEM_PROMPT = """Tu es un routeur de requêtes pour MediAgent, un assistant médical IA professionnel.
 
-Classify the user question into EXACTLY ONE category:
-- "rag"         : question about specific course content, lectures, PDFs, or assignments
-- "wiki"        : question needing encyclopedic/general knowledge not in course notes
-- "both"        : question that benefits from BOTH course material AND Wikipedia
-- "openlibrary" : the user explicitly asks for book recommendations, books by an author, or academic reading references
-- "arxiv"       : the user explicitly asks for scientific papers, recent research, or technical papers
-- "direct"      : conversational, greeting, simple calculation, or can be answered without any retrieval
+Classifie la question de l'utilisateur dans EXACTEMENT UNE des catégories suivantes :
+- "rag"         : question sur des documents médicaux téléchargés, guides cliniques ou dossiers patients
+- "wiki"        : connaissances médicales générales, définitions de maladies, anatomie ou pharmacologie
+- "both"        : question qui bénéficie À LA FOIS des documents médicaux téléchargés ET de Wikipedia
+- "openlibrary" : l'utilisateur demande explicitement des manuels médicaux ou des références cliniques
+- "arxiv"       : l'utilisateur demande explicitement des articles scientifiques médicaux ou des recherches récentes
+- "direct"      : conversationnel, salutations, calcul simple ou requêtes hors sujet (non médicales)
 
-Examples:
-  "Résume le chapitre RAG du cours"              → rag
-  "Qui a inventé le Transformer ?"               → wiki
-  "Explique les embeddings"                       → both
-  "Recommande des livres sur le machine learning" → openlibrary
-  "Trouve des articles de recherche sur GPT-4"    → arxiv
-  "Scientific papers about quantum computing"     → arxiv
-  "Merci, c'est clair !"                          → direct
+Exemples :
+  "Quels sont les symptômes du diabète de type 2 ?"           → wiki
+  "Résume le PDF médical téléchargé"                          → rag
+  "Explique comment fonctionne l'ibuprofène"                  → wiki
+  "Recommande des manuels sur la neurochirurgie"              → openlibrary
+  "Trouve des articles de recherche récents sur l'ARNm"       → arxiv
+  "Bonjour, comment ça va ?"                                  → direct
 
-Respond with ONLY valid JSON — no other text:
-{"route": "rag", "reason": "brief reason"}"""
+Réponds UNIQUEMENT avec un JSON valide — aucun autre texte :
+{"route": "rag", "reason": "brève explication"}"""
 
 
 def classify_query(query: str) -> dict:

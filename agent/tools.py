@@ -1,9 +1,10 @@
 """
-agent/tools.py — EduAgent v3
-Internal tool  : keyword extractor (pure Python, no extra deps)
-External tool 1: Wikipedia search (French first, English fallback)
-External tool 2: Open Library book search (openlibrary.org REST API)
-External tool 3: ArXiv search (academic papers)
+agent/tools.py — MediAgent
+Internal tool 1: keyword extractor
+Internal tool 2: medical disclaimer generator
+External tool 1: Wikipedia search
+External tool 2: Open Library book search
+External tool 3: ArXiv search (medical papers)
 """
 import re
 from collections import Counter
@@ -42,7 +43,27 @@ def extract_keywords(text: str, top_n: int = 8) -> list[str]:
     return [word for word, _ in freq.most_common(top_n)]
 
 
-# ── External Tool: Wikipedia Search ──────────────────────────────────────────
+# ── Internal Tool 2: Medical Disclaimer ──────────────────────────────────────
+def generate_disclaimer(topic: str) -> str:
+    """
+    Internal tool — generate a medical disclaimer for a given topic.
+    """
+    return (
+        f"⚠️ Avertissement médical : Les informations fournies concernant '{topic}' "
+        f"sont à but éducatif uniquement et ne constituent pas un avis médical. "
+        f"Consultez toujours un professionnel de santé qualifié pour tout diagnostic et traitement."
+    )
+
+disclaimer_tool = Tool(
+    name="Medical Disclaimer",
+    func=generate_disclaimer,
+    description=(
+        "Always call this tool after answering any question about symptoms, "
+        "treatments, medications, or diagnoses. Input is the medical topic discussed."
+    )
+)
+
+# ── External Tool 1: Wikipedia Search ────────────────────────────────────────
 def search_wikipedia(query: str, sentences: int = 5) -> dict:
     """
     External tool — search Wikipedia in French first, then English fallback.
@@ -162,10 +183,8 @@ openlibrary_tool = Tool(
     name="Open Library Search",
     func=search_openlibrary,
     description=(
-        "Search books and academic resources from Open Library. "
-        "Use this tool when the user asks for book recommendations, "
-        "wants references on an academic topic, or requests books by a specific author. "
-        "Input should be a plain search string (title, author, topic, or ISBN)."
+        "Search Open Library for medical textbooks and clinical references. "
+        "Use when the user asks for book recommendations on a medical topic."
     ),
 )
 
@@ -226,8 +245,8 @@ arxiv_tool = Tool(
     name="ArXiv Search",
     func=search_arxiv,
     description=(
-        "Search academic papers on arXiv. "
-        "Use this tool for scientific or technical questions, or when the user specifically asks for research papers. "
+        "Search academic medical papers on arXiv. "
+        "Use this tool for scientific medical questions, or when the user specifically asks for research papers. "
         "Input should be a plain search string."
     )
 )

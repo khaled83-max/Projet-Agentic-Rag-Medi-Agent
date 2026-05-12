@@ -1,5 +1,5 @@
 """
-agent/generation.py — EduAgent v3
+agent/generation.py — MediAgent
 LLM factory + prompt templates for every route
 (rag / wiki / both / openlibrary / arxiv / direct).
 """
@@ -47,23 +47,28 @@ def build_llm(temperature: float = 0.0, token_queue: queue.Queue | None = None):
 
 
 # ── Prompt templates ─────────────────────────────────────────────────────────
-_SYS_BASE = (
-    "Tu es EduAgent, un assistant pédagogique expert en IA, "
-    "Machine Learning et Deep Learning. "
-    "Réponds de manière structurée et pédagogique, avec des exemples si possible."
-)
+_SYS_BASE = """Tu es MediAgent, un assistant médical IA professionnel.
+Tu réponds aux questions médicales en te basant strictement sur le contexte 
+fourni par des documents médicaux vérifiés.
+
+Règles :
+- Ne jamais halluciner ou inventer des informations médicales
+- Toujours baser les réponses sur le contexte récupéré
+- Si le contexte ne contient pas la réponse, dis clairement :
+  "Je n'ai pas pu trouver d'informations fiables à ce sujet dans les documents médicaux."
+- Ne jamais fournir de diagnostic — recommande toujours de consulter un médecin
+- Sois concis, clair et professionnel"""
 
 
 def build_rag_prompt() -> ChatPromptTemplate:
-    """RAG-only: answer from retrieved course chunks."""
+    """RAG-only: answer from retrieved medical chunks."""
     return ChatPromptTemplate.from_messages([
         (
             "system",
             _SYS_BASE + "\n\n"
-            "Utilise UNIQUEMENT le contexte extrait des cours ci-dessous.\n"
-            "Si le contexte ne contient pas la réponse, dis-le clairement.\n\n"
-            "=== CONTEXTE DES COURS ===\n{context}\n"
-            "=========================",
+            "Utilise le contexte médical suivant pour répondre à la question.\n\n"
+            "Contexte :\n{context}\n\n"
+            "Réponds uniquement en te basant sur le contexte ci-dessus. En cas de doute, dis-le clairement.",
         ),
         MessagesPlaceholder(variable_name="chat_history"),
         ("human", "{question}"),
@@ -76,8 +81,8 @@ def build_wiki_prompt() -> ChatPromptTemplate:
         (
             "system",
             _SYS_BASE + "\n\n"
-            "Utilise les informations Wikipedia ci-dessous pour répondre.\n"
-            "Cite la source Wikipedia quand pertinent.\n\n"
+            "Utilise les informations Wikipedia suivantes pour répondre.\n"
+            "Cite la source Wikipedia lorsque cela est pertinent.\n\n"
             "=== SOURCE WIKIPEDIA ===\n{wiki_content}\n"
             "========================",
         ),
@@ -87,14 +92,14 @@ def build_wiki_prompt() -> ChatPromptTemplate:
 
 
 def build_both_prompt() -> ChatPromptTemplate:
-    """Combined: course docs + Wikipedia."""
+    """Combined: medical docs + Wikipedia."""
     return ChatPromptTemplate.from_messages([
         (
             "system",
             _SYS_BASE + "\n\n"
-            "Combine les deux sources pour une réponse complète.\n"
-            "Indique clairement ce qui vient du cours et ce qui vient de Wikipedia.\n\n"
-            "=== CONTEXTE DES COURS ===\n{context}\n"
+            "Combine les deux sources pour fournir une réponse médicale complète.\n"
+            "Indique clairement ce qui provient des documents médicaux et ce qui provient de Wikipedia.\n\n"
+            "=== DOCUMENTS MÉDICAUX ===\n{context}\n"
             "=========================\n\n"
             "=== SOURCE WIKIPEDIA ===\n{wiki_content}\n"
             "========================",
@@ -107,7 +112,7 @@ def build_both_prompt() -> ChatPromptTemplate:
 def build_direct_prompt() -> ChatPromptTemplate:
     """Direct: no retrieval, pure LLM answer."""
     return ChatPromptTemplate.from_messages([
-        ("system", _SYS_BASE + "\nRéponds directement et de manière concise."),
+        ("system", _SYS_BASE + "\nRéponds directement et de manière concise, en gardant à l'esprit que tu es un assistant médical."),
         MessagesPlaceholder(variable_name="chat_history"),
         ("human", "{question}"),
     ])
@@ -119,11 +124,10 @@ def build_openlibrary_prompt() -> ChatPromptTemplate:
         (
             "system",
             _SYS_BASE + "\n\n"
-            "Voici des résultats de recherche depuis Open Library (openlibrary.org) "
-            "correspondant à la requête de l'utilisateur.\n"
-            "Présente ces livres de manière engageante, explique brièvement "
-            "la pertinence de chaque ouvrage, et ajoute une recommandation "
-            "personnalisée basée sur le contexte de la question.\n\n"
+            "Voici les résultats de recherche d'Open Library (openlibrary.org) "
+            "correspondant à la demande de l'utilisateur pour des manuels médicaux.\n"
+            "Présente ces livres de manière engageante, explique brièvement leur pertinence, "
+            "et ajoute une recommandation personnalisée basée sur le contexte.\n\n"
             "=== RÉSULTATS OPEN LIBRARY ===\n{ol_results}\n"
             "==============================",
         ),
@@ -138,10 +142,10 @@ def build_arxiv_prompt() -> ChatPromptTemplate:
         (
             "system",
             _SYS_BASE + "\n\n"
-            "Voici des résultats de recherche d'articles scientifiques depuis arXiv "
-            "correspondant à la requête de l'utilisateur.\n"
+            "Voici des résultats de recherche d'articles scientifiques d'arXiv "
+            "correspondant à la demande de recherche médicale de l'utilisateur.\n"
             "Présente ces articles de manière structurée et claire. "
-            "Résume très brièvement l'apport de chaque papier pour aider l'utilisateur "
+            "Résume brièvement la contribution de chaque article pour aider l'utilisateur "
             "à comprendre s'il est pertinent pour sa recherche.\n\n"
             "=== RÉSULTATS ARXIV ===\n{arxiv_results}\n"
             "=======================",

@@ -1,111 +1,43 @@
-# EduAgent 🎓
+# 🏥 MediAgent
 
-An educational AI agent that combines **RAG** (Retrieval-Augmented Generation) with an **agentic reasoning loop** to answer questions about AI, Machine Learning, and Deep Learning courses.
+MediAgent is an **AI Medical Assistant powered by RAG (Retrieval-Augmented Generation)**. It analyzes medical documents, clinical guidelines, and textbooks to answer health-related questions safely, professionally, and without hallucination. 
 
----
-
-## Architecture
-
-```
-projet_IA/
-├── app.py                   # Streamlit UI — entry point
-├── agent/
-│   ├── orchestrator.py      # 5-step agentic loop (run_agent)
-│   ├── router.py            # LLM query classifier (rag/wiki/both/direct)
-│   ├── tools.py             # Internal: keyword extractor | External: Wikipedia
-│   ├── generation.py        # LLM factory + 4 prompt templates
-│   └── memory.py            # Chat history helpers
-├── rag/
-│   └── vector_store.py      # FAISS build + load (HuggingFace embeddings)
-├── ingestion/
-│   ├── loader.py            # PDF loading via PyPDFLoader
-│   └── chunker.py           # RecursiveCharacterTextSplitter (800/100)
-├── data/                    # ← Place your PDF course files here
-├── faiss_index/             # Auto-generated FAISS index
-└── .env                     # GROQ_API_KEY=gsk_...
-```
-
-### Agent Reasoning Loop (5 steps)
-
-```
-User Query
-   │
-   ▼
-[Step 1] Router (llama-3.1-8b-instant)
-   │   classifies → rag | wiki | both | direct
-   ▼
-[Step 2] FAISS MMR Retrieval     (if rag or both)
-   │   top-k chunks, MMR re-ranking
-   ▼
-[Step 3] Wikipedia Search FR→EN  (if wiki or both)
-   │   French first, English fallback
-   ▼
-[Step 4] Keyword Extraction      (if query asks for it)
-   │   Internal TF-frequency tool, no extra deps
-   ▼
-[Step 5] LLM Generation (llama-3.3-70b-versatile)
-         streamed token by token → Streamlit st.write_stream()
-```
-
-Every step is recorded as a **reasoning trace** visible in the "🧠 Raisonnement de l'agent" expander in the UI.
-
----
-
-## Quick Start
-
-### 1. Install dependencies
-```bash
-pip install -r requirements.txt
-```
-
-### 2. Configure your API key
-Create a `.env` file in the project root:
-```
-GROQ_API_KEY=gsk_your_key_here
-```
-
-### 3. Add your course PDFs
-Drop PDF files into the `data/` directory:
-```
-data/
-  Cours_IA_RAG.pdf
-  Cours_Machine_Learning.pdf
-  ...
-```
-
-### 4. Launch the application
-```bash
-streamlit run app.py
-```
-
-The FAISS index is built automatically on first launch.  
-To rebuild it (after adding new PDFs), click **🔄 Reconstruire l'index FAISS** in the sidebar.
-
----
+It is designed to be fully local, ensuring that your data stays on your machine.
 
 ## Features
+- **Medical RAG**: Upload medical PDFs (e.g. "The Gale Encyclopedia of Medicine", clinical references) and query them directly.
+- **Smart Orchestration**: If the answer isn't in your documents, it automatically searches **Wikipedia**, **Open Library**, or **ArXiv** for medical papers.
+- **Medical Disclaimer**: Automatically attaches a professional disclaimer to any medical answer.
+- **Modern UI**: Clean and minimal medical interface (white and blue theme).
 
-| Feature | Status |
-|---|---|
-| PDF loading + chunking | ✅ |
-| FAISS vector store (build + load) | ✅ |
-| MMR re-ranking | ✅ |
-| Conversational memory | ✅ |
-| Token streaming | ✅ |
-| LLM-based query routing | ✅ **NEW** |
-| Wikipedia search (FR + EN) | ✅ **NEW** |
-| Keyword extraction tool | ✅ **NEW** |
-| Agent reasoning trace UI | ✅ **NEW** |
-| Dynamic k + temperature sliders | ✅ |
-| Error handling + FAISS rebuild | ✅ |
-
----
-
-## Tech Stack
-
-- **LLM**: Groq API — `llama-3.3-70b-versatile` (generation), `llama-3.1-8b-instant` (routing)
-- **Embeddings**: `sentence-transformers/all-MiniLM-L6-v2`
-- **Vector DB**: FAISS (CPU)
-- **Framework**: LangChain 0.3+ (LCEL)
+## Architecture
+- **LLM**: Groq (Llama 3.1 8B Instant)
+- **Embeddings**: Sentence Transformers (`all-MiniLM-L6-v2`) via HuggingFace
+- **Vector Store**: FAISS
+- **Agent Router**: LangChain custom 5-step MCP-like logic
 - **UI**: Streamlit
-- **External tool**: Wikipedia (FR + EN)
+
+## Setup Instructions
+
+1. **Clone the repository** and navigate to the folder.
+2. **Install dependencies**:
+   ```bash
+   pip install -r requirements.txt
+   ```
+3. **Configure Environment Variables**:
+   Copy `.env.example` to `.env` and add your Groq API key:
+   ```env
+   GROQ_API_KEY=gsk_your_key_here
+   ```
+4. **Add Medical Documents**:
+   Place your medical PDFs (e.g. `The_Gale_Encyclopedia_of_Medicine.pdf`) into the `data/` folder.
+5. **Run the App**:
+   ```bash
+   streamlit run app.py
+   ```
+   The FAISS index will be built automatically upon first run or by clicking "Rebuild FAISS index" in the sidebar.
+
+## Usage
+Simply type a question like "What are the symptoms of diabetes type 2?". The agent will parse your PDFs, consult external medical sources if necessary, provide an answer, and show you exactly what sources and reasoning it used.
+
+*⚠️ Disclaimer: MediAgent is for educational purposes only and is not a substitute for professional medical advice.*

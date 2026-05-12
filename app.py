@@ -27,8 +27,8 @@ load_dotenv()
 
 # ── Page config ───────────────────────────────────────────────────────────────
 st.set_page_config(
-    page_title="EduAgent",
-    page_icon="🎓",
+    page_title="MediAgent — Assistant Médical IA",
+    page_icon="🏥",
     layout="wide",
     initial_sidebar_state="auto",
 )
@@ -42,9 +42,12 @@ html, body, [class*="css"] { font-family: 'Inter', sans-serif; }
 
 /* Sidebar */
 [data-testid="stSidebar"] {
-    background-color: #f9f9f8;
+    background-color: #F8FAFC;
     border-right: 1px solid #e8e8e6;
     padding-top: 0;
+}
+.stChatMessage[data-testid="chat-message-assistant"] {
+    border-left: 4px solid #0077B6 !important;
 }
 [data-testid="stSidebar"] [data-testid="stSidebarContent"] { padding: 0; }
 
@@ -155,10 +158,10 @@ def _classify_error(exc: Exception) -> str:
 
 def _route_tag(route: str) -> str:
     tags = {
-        "rag":         '<span class="source-tag source-rag">📚 Cours</span>',
+        "rag":         '<span class="source-tag source-rag">📄 Docs Médicaux</span>',
         "wiki":        '<span class="source-tag source-wiki">🌐 Wikipedia</span>',
-        "both":        '<span class="source-tag source-both">🔀 Cours + Wikipedia</span>',
-        "direct":      '<span class="source-tag source-direct">💬 Réponse directe</span>',
+        "both":        '<span class="source-tag source-both">🔀 Docs + Wiki</span>',
+        "direct":      '<span class="source-tag source-direct">💬 Réponse Directe</span>',
         "openlibrary": '<span class="source-tag source-openlibrary">📖 Open Library</span>',
         "arxiv":       '<span class="source-tag source-arxiv">🎓 ArXiv</span>',
     }
@@ -182,11 +185,11 @@ with st.sidebar:
     st.markdown("""
     <div style="padding:20px 16px 12px;border-bottom:1px solid #e8e8e6;">
         <div style="display:flex;align-items:center;gap:10px;margin-bottom:16px;">
-            <div style="width:32px;height:32px;border-radius:50%;background:#534AB7;
-                        display:flex;align-items:center;justify-content:center;font-size:15px;">🎓</div>
+            <div style="width:32px;height:32px;border-radius:50%;background:#0077B6;
+                        display:flex;align-items:center;justify-content:center;font-size:15px;">🏥</div>
             <div>
-                <div style="font-size:14px;font-weight:600;color:#1a1a1a;">EduAgent</div>
-                <div style="font-size:11px;color:#888;">Llama 3 · Groq · Agent IA</div>
+                <div style="font-size:14px;font-weight:600;color:#1a1a1a;">MediAgent</div>
+                <div style="font-size:11px;color:#888;">Assistant Médical IA</div>
             </div>
         </div>
     </div>
@@ -253,12 +256,12 @@ with st.sidebar:
     st.markdown("""
     <div style="padding:0 4px">
         <div style="display:flex;align-items:center;gap:8px;">
-            <div style="width:28px;height:28px;border-radius:50%;background:#EEEDFE;
+            <div style="width:28px;height:28px;border-radius:50%;background:#E0F7FA;
                         display:flex;align-items:center;justify-content:center;
-                        font-size:12px;font-weight:600;color:#534AB7;">E</div>
+                        font-size:12px;font-weight:600;color:#0077B6;">M</div>
             <div>
-                <div style="font-size:13px;font-weight:500;">Étudiant</div>
-                <div style="font-size:11px;color:#888;">IA Générative 2024-25</div>
+                <div style="font-size:13px;font-weight:500;">Docteur</div>
+                <div style="font-size:11px;color:#888;">Utilisateur MediAgent</div>
             </div>
         </div>
     </div>
@@ -275,21 +278,21 @@ with messages_container:
     if not st.session_state["messages"]:
         st.markdown("""
         <div class="welcome-container">
-            <div class="welcome-logo">🎓</div>
-            <div class="welcome-title">Comment puis-je vous aider ?</div>
+            <div class="welcome-logo">🏥</div>
+            <div class="welcome-title">Bienvenue sur MediAgent</div>
             <div class="welcome-sub">
-                Je raisonne avant de répondre : je choisis automatiquement entre
-                vos cours, Wikipedia, ou mes connaissances selon votre question.
+                Je raisonne avant de répondre : j'analyse les documents médicaux,
+                les manuels cliniques et les articles ArXiv pour fournir des réponses sûres.
             </div>
         </div>
         """, unsafe_allow_html=True)
 
         col1, col2 = st.columns(2)
         suggestions = [
-            "Explique le pipeline RAG",
-            "Comment fonctionnent les embeddings ?",
-            "Différence FAISS vs ChromaDB",
-            "Qu'est-ce qu'un agent LangChain ?",
+            "Quels sont les symptômes du diabète de type 2 ?",
+            "Explique comment fonctionne l'ibuprofène",
+            "Trouve des articles de recherche sur les vaccins ARNm",
+            "Recommande des manuels sur la neurochirurgie",
         ]
         for i, sug in enumerate(suggestions):
             with (col1 if i % 2 == 0 else col2):
@@ -311,7 +314,7 @@ with messages_container:
 
                 st.markdown(f"""
                 <div class="ai-msg">
-                    <div class="ai-avatar">🎓</div>
+                    <div class="ai-avatar">🏥</div>
                     <div>
                         <div class="ai-bubble">{msg["content"]}</div>
                         {tag}
@@ -339,8 +342,8 @@ with messages_container:
                 ol_count = msg.get("ol_count", 0)
                 if ol_count and ol_count > 0:
                     st.markdown(
-                        f"<small>📖 Open Library : **{ol_count}** livre(s) trouvé(s) "
-                        f"— voir le raisonnement de l'agent pour les détails</small>",
+                        f"<small>📖 Open Library : **{ol_count}** manuel(s) médical(aux) trouvé(s) "
+                        f"— voir Raisonnement de l'agent pour plus de détails</small>",
                         unsafe_allow_html=True,
                     )
 
@@ -348,10 +351,15 @@ with messages_container:
                 arxiv_count = msg.get("arxiv_count", 0)
                 if arxiv_count and arxiv_count > 0:
                     st.markdown(
-                        f"<small>🎓 ArXiv : **{arxiv_count}** article(s) scientifique(s) trouvé(s) "
-                        f"— voir le raisonnement de l'agent pour les détails</small>",
+                        f"<small>🎓 ArXiv : **{arxiv_count}** article(s) médical(aux) trouvé(s) "
+                        f"— voir Raisonnement de l'agent pour plus de détails</small>",
                         unsafe_allow_html=True,
                     )
+
+                # ── Medical Disclaimer ───────────────────────────────────────
+                disclaimer = msg.get("disclaimer", "")
+                if disclaimer:
+                    st.warning(disclaimer)
 
                 # ── Keyword pills ────────────────────────────────────────────
                 kws = msg.get("keywords", [])
@@ -376,7 +384,7 @@ with st.form("chat_form", clear_on_submit=True):
     with col_input:
         user_input = st.text_input(
             "",
-            placeholder="Pose ta question sur les cours ou n'importe quel sujet IA…",
+            placeholder="Posez une question médicale...",
             label_visibility="collapsed",
             key="user_input_field",
         )
@@ -384,7 +392,7 @@ with st.form("chat_form", clear_on_submit=True):
         submitted = st.form_submit_button("↑ Envoyer", use_container_width=True)
 
 st.caption(
-    "EduAgent raisonne avant de répondre · Cours PDF · Wikipedia · Open Library · ArXiv · Groq Llama 3"
+    "MediAgent utilise le RAG · PDFs Médicaux · Wikipedia · Open Library · ArXiv · Groq Llama 3"
 )
 
 
@@ -404,13 +412,14 @@ if final_input:
 
     # ── 2. Ensure FAISS index exists ──────────────────────────────────────────
     if not os.path.exists("faiss_index"):
+        # We need a medical PDF to be uploaded ideally. If not, it crashes or falls back to Wikipedia
         with st.spinner("⏳ Construction de l'index FAISS (première fois)…"):
             try:
                 _ensure_index()
             except Exception as exc:
                 st.session_state["messages"].append({
-                    "role": "assistant", "content": _classify_error(exc),
-                    "route": "rag", "thoughts": [], "wiki_url": "", "keywords": [],
+                    "role": "assistant", "content": "Veuillez d'abord télécharger un document médical dans la barre latérale.",
+                    "route": "direct", "thoughts": [], "wiki_url": "", "keywords": [],
                 })
                 st.rerun()
 
@@ -433,12 +442,18 @@ if final_input:
                 break
             yield tok
 
-    with st.spinner("🤔 L'agent réfléchit…"):
+    with st.spinner("🤔 MediAgent réfléchit…"):
         try:
             streamed_text = st.write_stream(_token_gen())
         except Exception as stream_exc:
             streamed_text = ""
             meta["error"] = stream_exc
+            
+    # Append the disclaimer to the streamed text if one was generated
+    if meta.get("disclaimer"):
+        # We stream the main text, but the disclaimer is added to the session_state separately
+        # so that it gets rendered as an st.warning() badge on reload
+        pass
 
     thread.join(timeout=120)
 
@@ -462,6 +477,7 @@ if final_input:
             "keywords": meta.get("keywords", []),
             "ol_count": meta.get("ol_count", 0),
             "arxiv_count": meta.get("arxiv_count", 0),
+            "disclaimer": meta.get("disclaimer", ""),
         })
 
     st.rerun()

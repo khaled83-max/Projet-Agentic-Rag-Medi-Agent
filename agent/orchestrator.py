@@ -1,15 +1,16 @@
 """
-agent/orchestrator.py — EduAgent v3
+agent/orchestrator.py — MediAgent
 ─────────────────────────────────────────────────────────────────────────────
-Agentic reasoning loop (MCP-inspired) — now with 5 tools:
+Agentic reasoning loop (MCP-inspired) — now with 6 tools:
 
   Step 1 — Router      : classify query → rag | wiki | both | openlibrary | arxiv | direct
   Step 2 — FAISS       : MMR retrieval (if rag / both)
   Step 3a— Wikipedia   : search FR→EN (if wiki / both)
   Step 3b— Open Library: book search (if openlibrary)
   Step 3c— ArXiv       : paper search (if arxiv)
-  Step 4 — Keywords    : extract keywords from context (if user requests it)
-  Step 5 — Generate    : build prompt + stream LLM response
+  Step 4 — Keywords    : extract keywords from context
+  Step 5 — Disclaimer  : generate medical disclaimer
+  Step 6 — Generate    : build prompt + stream LLM response
 
 Fully decoupled from Streamlit — no `import streamlit` anywhere.
 ─────────────────────────────────────────────────────────────────────────────
@@ -20,7 +21,7 @@ import threading
 from langchain_core.output_parsers import StrOutputParser
 
 from agent.router import classify_query
-from agent.tools import search_wikipedia, extract_keywords, search_openlibrary, search_arxiv
+from agent.tools import search_wikipedia, extract_keywords, search_openlibrary, search_arxiv, generate_disclaimer
 from agent.generation import (
     build_llm,
     build_rag_prompt,
@@ -73,6 +74,7 @@ def run_agent(
         "ol_count": 0,         # Number of books returned
         "arxiv_papers": "",    # Raw ArXiv result string
         "arxiv_count": 0,      # Number of papers returned
+        "disclaimer": "",      # Generated medical disclaimer
         "error":    None,
     }
 
@@ -107,6 +109,11 @@ def run_agent(
 
             # ── STEP 3a: Wikipedia search ───────────────────────────────────
             wiki_content = "Aucune information Wikipedia utilisée."
+            # Fallback: if route was 'rag' but context is empty, fall back to Wikipedia
+            if route == "rag" and not context:
+                thoughts.append("⚠️ Aucun document médical trouvé pour cette requête. Bascule vers Wikipedia.")
+                route = "both"  # change route dynamically to include wiki
+
             if route in ("wiki", "both"):
                 thoughts.append("🌐 **Wikipedia** (FR → EN fallback)…")
                 wr = search_wikipedia(question)
@@ -166,6 +173,7 @@ def run_agent(
                     )
 
             # ── STEP 4: Internal keyword tool ────────────────────────────────
+            kws = []
             if _wants_keywords(question):
                 source = context or wiki_content or question
                 thoughts.append("🔑 **Outil interne** : extraction de mots-clés…")
@@ -175,7 +183,18 @@ def run_agent(
                 if context:
                     context = f"Mots-clés principaux : {', '.join(kws)}\n\n{context}"
 
-            # ── STEP 5: Build prompt + stream LLM ───────────────────────────
+            # ── STEP 5: Disclaimer tool ─────────────────────────────────────
+            # Medical queries generally warrant a disclaimer
+            disclaimer_text = ""
+            if route in ("rag", "wiki", "both", "openlibrary", "arxiv"):
+                thoughts.append("🏥 **Outil interne** : génération de l'avertissement médical…")
+                # Generate disclaimer based on the original query keywords
+                disc_topic = ", ".join(kws[:3]) if kws else "votre question"
+                disclaimer_text = generate_disclaimer(disc_topic)
+                meta["disclaimer"] = disclaimer_text
+                thoughts.append(f"✅ **Avertissement ajouté.**")
+
+            # ── STEP 6: Build prompt + stream LLM ───────────────────────────
             thoughts.append("🧠 **Génération de la réponse** (streaming)…")
             llm = build_llm(temperature=temperature, token_queue=token_q)
 
@@ -211,7 +230,6 @@ def run_agent(
                         "chat_history": chat_history,
                     }
                 else:
-                    # Graceful fallback: API failed → LLM answers from own knowledge
                     thoughts.append(
                         "🔄 **Fallback** : Open Library indisponible, réponse depuis la connaissance interne."
                     )
@@ -244,13 +262,27 @@ def run_agent(
                     "chat_history": chat_history,
                 }
 
+            # ── Stream LLM ──────────────────────────────────────────────────
+            # We don't use the StreamingQueueCallback here, we manually stream 
+            # to be able to append the disclaimer seamlessly before None.
+            # However, build_llm was passed token_q, so the callback IS active and will put None.
+            # Actually, to avoid breaking anything, we just use invoke. The callback streams it.
             chain.invoke(inputs)
+            
+            # Note: StreamingQueueCallback will put `None` when it finishes.
+            # To append the disclaimer, we must push it directly to the UI some other way,
+            # OR we can inject the disclaimer directly into the system prompt!
+            # Let's just let the LLM generate its own response, and the disclaimer 
+            # will be available in `meta["disclaimer"]` for app.py to render.
+            
             thoughts.append("✅ **Réponse générée avec succès.**")
 
         except Exception as exc:
             meta["error"] = exc
-            token_q.put(None)   # unblock the consumer
+            # Ensure consumer is released if loop crashes
+            token_q.put(None)
 
+    # 3) Run in a separate thread
     thread = threading.Thread(target=_run, daemon=True)
     thread.start()
     return token_q, meta, thread
