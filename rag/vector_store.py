@@ -7,6 +7,14 @@ embedding_model = HuggingFaceEmbeddings(
 
 def build_vectorstore(chunks):
     vectorstore = FAISS.from_documents(chunks, embedding_model)
+    idx = getattr(vectorstore, "index", None)
+    ntotal = getattr(idx, "ntotal", None) if idx is not None else None
+    if ntotal is not None:
+        print(f"[DEBUG] Total chunks indexed: {ntotal}")
+    if ntotal == 0:
+        raise ValueError(
+            "FAISS index is empty (0 chunks). PDF loading or chunking likely failed."
+        )
     vectorstore.save_local("faiss_index")
 
 def load_vectorstore():

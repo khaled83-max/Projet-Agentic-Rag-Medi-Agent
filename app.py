@@ -173,7 +173,7 @@ def _route_tag(route: str) -> str:
 # ══════════════════════════════════════════════════════════════════════════════
 
 if "messages"   not in st.session_state: st.session_state["messages"]   = []
-if "agent_k"    not in st.session_state: st.session_state["agent_k"]    = 4
+if "agent_k"    not in st.session_state: st.session_state["agent_k"]    = 5
 if "agent_temp" not in st.session_state: st.session_state["agent_temp"] = 0.0
 
 

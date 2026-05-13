@@ -4,7 +4,7 @@ agent/orchestrator.py — MediAgent
 Agentic reasoning loop (MCP-inspired) — now with 6 tools:
 
   Step 1 — Router      : classify query → rag | wiki | both | openlibrary | arxiv | direct
-  Step 2 — FAISS       : MMR retrieval (if rag / both)
+  Step 2 — FAISS       : similarity retrieval + EN query for embeddings (if rag / both)
   Step 3a— Wikipedia   : search FR→EN (if wiki / both)
   Step 3b— Open Library: book search (if openlibrary)
   Step 3c— ArXiv       : paper search (if arxiv)
@@ -15,6 +15,7 @@ Agentic reasoning loop (MCP-inspired) — now with 6 tools:
 Fully decoupled from Streamlit — no `import streamlit` anywhere.
 ─────────────────────────────────────────────────────────────────────────────
 """
+import os
 import queue
 import threading
 
@@ -31,6 +32,7 @@ from agent.generation import (
     build_openlibrary_prompt,
     build_arxiv_prompt,
 )
+from rag.query_for_retrieval import translate_query_for_retrieval
 from rag.vector_store import load_vectorstore
 
 # Keywords that trigger the internal keyword-extraction tool
@@ -50,7 +52,7 @@ def _wants_keywords(text: str) -> bool:
 def run_agent(
     question: str,
     chat_history: list,
-    k: int = 4,
+    k: int = 5,
     temperature: float = 0.0,
 ) -> tuple:
     """
@@ -94,16 +96,27 @@ def run_agent(
             # ── STEP 2: FAISS retrieval ──────────────────────────────────────
             context = ""
             if route in ("rag", "both"):
-                thoughts.append("📚 **Recherche FAISS** (MMR re-ranking)…")
+                thoughts.append("📚 **Recherche FAISS** (similarité + requête EN pour l'embedding)…")
                 try:
-                    vs        = load_vectorstore()
+                    vs = load_vectorstore()
+                    retrieval_k = max(k, 5)
+                    english_query = translate_query_for_retrieval(question)
+                    if english_query.strip() != question.strip():
+                        thoughts.append(
+                            f"🌐 **Requête de recherche (traduite/normalisée)** : « {english_query} »"
+                        )
                     retriever = vs.as_retriever(
-                        search_type="mmr",
-                        search_kwargs={"k": k, "fetch_k": max(k * 3, 8)},
+                        search_type="similarity",
+                        search_kwargs={"k": retrieval_k},
                     )
-                    docs    = retriever.invoke(question)
+                    docs = retriever.invoke(english_query)
+                    if not docs:
+                        docs = retriever.invoke(question)
                     context = "\n\n".join(d.page_content for d in docs)
                     thoughts.append(f"✅ **{len(docs)} chunks** récupérés depuis FAISS.")
+                    if os.getenv("MEDIAGENT_DEBUG_RAG", "").lower() in ("1", "true", "yes"):
+                        for doc in docs:
+                            print((doc.page_content or "")[:300])
                 except Exception as exc:
                     thoughts.append(f"⚠️ Erreur FAISS : {exc}")
 
@@ -289,6 +302,6 @@ def run_agent(
 
 
 # ── Backward-compatibility shim ───────────────────────────────────────────────
-def build_agent(k: int = 4, temperature: float = 0.0):
+def build_agent(k: int = 5, temperature: float = 0.0):
     """Kept so any stale import of build_agent() doesn't crash. Use run_agent()."""
     return None, queue.Queue()
