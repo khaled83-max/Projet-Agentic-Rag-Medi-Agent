@@ -78,11 +78,15 @@ def run_agent(
         "arxiv_count": 0,      # Number of papers returned
         "disclaimer": "",      # Generated medical disclaimer
         "error":    None,
+        "source_badge": "",   # Plain label for Streamlit caption (built after retrieval)
+        "sources_used": [],   # e.g. ["📄 Docs", "🌐 Wiki"] for debugging / UI
     }
 
     def _run():
         thoughts = meta["thoughts"]
         try:
+            wiki_found = False
+
             # ── STEP 1: Route ────────────────────────────────────────────────
             thoughts.append(f"🔍 **Analyse de la requête** : « {question} »")
             routing        = classify_query(question)
@@ -130,6 +134,7 @@ def run_agent(
             if route in ("wiki", "both"):
                 thoughts.append("🌐 **Wikipedia** (FR → EN fallback)…")
                 wr = search_wikipedia(question)
+                wiki_found = bool(wr.get("found"))
                 if wr["found"]:
                     lang_lbl          = "français" if wr["lang"] == "fr" else "anglais"
                     wiki_content      = f"[{wr['title']}]\n{wr['summary']}"
@@ -184,6 +189,46 @@ def run_agent(
                     thoughts.append(
                         f"✅ **{n_papers} article(s)** retourné(s) depuis ArXiv."
                     )
+
+            # ── Source badge (UI): retrievals that actually feed the answer ──
+            # For route "both", Wikipedia is still queried but the badge should
+            # not show Wiki when PDF chunks already answer (user expects "📄 Docs").
+            rag_effective = bool(context.strip())
+            wiki_for_badge = wiki_found and (
+                route == "wiki" or (route == "both" and not rag_effective)
+            )
+            books_for_badge = bool(
+                route == "openlibrary"
+                and ol_results
+                and not ol_results.startswith("Error")
+                and not ol_results.startswith("No books")
+            )
+            arxiv_for_badge = bool(
+                route == "arxiv"
+                and arxiv_results
+                and not arxiv_results.startswith("Error")
+                and not arxiv_results.startswith("No papers")
+            )
+
+            sources_used: list[str] = []
+            if rag_effective:
+                sources_used.append("📄 Docs")
+            if wiki_for_badge:
+                sources_used.append("🌐 Wiki")
+            if books_for_badge:
+                sources_used.append("📚 Books")
+            if arxiv_for_badge:
+                sources_used.append("🎓 ArXiv")
+
+            if len(sources_used) >= 2:
+                meta["source_badge"] = "🔀 " + " + ".join(sources_used)
+            elif len(sources_used) == 1:
+                meta["source_badge"] = sources_used[0]
+            elif route == "direct":
+                meta["source_badge"] = "💬 Réponse directe"
+            else:
+                meta["source_badge"] = "💬 Réponse interne"
+            meta["sources_used"] = sources_used
 
             # ── STEP 4: Internal keyword tool ────────────────────────────────
             kws = []

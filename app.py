@@ -156,16 +156,17 @@ def _classify_error(exc: Exception) -> str:
     return f"⚠️ Erreur : {exc}"
 
 
-def _route_tag(route: str) -> str:
-    tags = {
-        "rag":         '<span class="source-tag source-rag">📄 Docs Médicaux</span>',
-        "wiki":        '<span class="source-tag source-wiki">🌐 Wikipedia</span>',
-        "both":        '<span class="source-tag source-both">🔀 Docs + Wiki</span>',
-        "direct":      '<span class="source-tag source-direct">💬 Réponse Directe</span>',
-        "openlibrary": '<span class="source-tag source-openlibrary">📖 Open Library</span>',
-        "arxiv":       '<span class="source-tag source-arxiv">🎓 ArXiv</span>',
+def _legacy_source_badge(route: str) -> str:
+    """Plain-text badge for older messages saved before source_badge existed."""
+    labels = {
+        "rag":         "📄 Docs",
+        "wiki":        "🌐 Wiki",
+        "both":        "🔀 Docs + Wiki",
+        "direct":      "💬 Réponse directe",
+        "openlibrary": "📚 Books",
+        "arxiv":       "🎓 ArXiv",
     }
-    return tags.get(route, tags["rag"])
+    return labels.get(route, "📄 Docs")
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -310,17 +311,17 @@ with messages_container:
 
             else:
                 route = msg.get("route", "rag")
-                tag   = _route_tag(route)
+                badge = msg.get("source_badge") or _legacy_source_badge(route)
 
                 st.markdown(f"""
                 <div class="ai-msg">
                     <div class="ai-avatar">🏥</div>
                     <div>
                         <div class="ai-bubble">{msg["content"]}</div>
-                        {tag}
                     </div>
                 </div>
                 """, unsafe_allow_html=True)
+                st.caption(badge)
 
                 # ── Agent Thoughts expander ──────────────────────────────────
                 thoughts = msg.get("thoughts", [])
@@ -420,6 +421,7 @@ if final_input:
                 st.session_state["messages"].append({
                     "role": "assistant", "content": "Veuillez d'abord télécharger un document médical dans la barre latérale.",
                     "route": "direct", "thoughts": [], "wiki_url": "", "keywords": [],
+                    "source_badge": "💬 Réponse directe",
                 })
                 st.rerun()
 
@@ -466,6 +468,7 @@ if final_input:
             "thoughts": meta.get("thoughts", []),
             "wiki_url": "",
             "keywords": [],
+            "source_badge": "⚠️ Erreur",
         })
     else:
         st.session_state["messages"].append({
@@ -478,6 +481,7 @@ if final_input:
             "ol_count": meta.get("ol_count", 0),
             "arxiv_count": meta.get("arxiv_count", 0),
             "disclaimer": meta.get("disclaimer", ""),
+            "source_badge": meta.get("source_badge", ""),
         })
 
     st.rerun()
